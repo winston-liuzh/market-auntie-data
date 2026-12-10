@@ -80,16 +80,17 @@ def pool_from(root: Path) -> tuple[list[str], list[tuple[str, str]]]:
     add_tw(sorted((x for x in tw if x.get('veg') is not None and x['veg'] < 30),
                   key=lambda x: -(x.get('mcapYi') or -1)), 50)       # 低菜价大市值 Top50
     seen, u2, t2 = set(), [], []
+    tw_by_sym = {x['symbol']: x for x in tw}
     for s in pool_us:
         if s not in seen:
             seen.add(s)
             u2.append(s)
     for sid in pool_tw:
-        if sid not in seen:
-            seen.add(sid)
-            row = next(x for x in tw if x['symbol'] == sid)
-            exch = row.get('exch') or 'tse'
-            t2.append((sid, exch))
+        if sid in seen or sid not in tw_by_sym:  # 种子里不在当期列表的（2882/2891 金融股未收）跳过
+            continue
+        seen.add(sid)
+        exch = tw_by_sym[sid].get('exch') or 'tse'
+        t2.append((sid, exch))
     return u2, t2
 
 
@@ -147,18 +148,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True, help='quotes_hot.json 输出路径')
     ap.add_argument('--root', default=str(ROOT), help='列表数据所在目录（checkout 根）')
+    ap.add_argument('--force', action='store_true', help='忽略开市判断（本地验证用）')
     args = ap.parse_args()
 
     now = datetime.now(timezone.utc)
     us_syms, tw_items = pool_from(Path(args.root))
     print(f'pool: US {len(us_syms)} / TW {len(tw_items)}', flush=True)
     quotes: dict = {}
-    if utc_open_us(now):
+    if args.force or utc_open_us(now):
         quotes.update(fetch_us(us_syms))
         print(f'US quotes: {sum(1 for k in quotes if k.startswith("us:"))}', flush=True)
     else:
         print('US 休市，跳过', flush=True)
-    if utc_open_tw(now):
+    if args.force or utc_open_tw(now):
         quotes.update(fetch_tw(tw_items))
         print(f'TW quotes: {sum(1 for k in quotes if k.startswith("tw:"))}', flush=True)
     else:
