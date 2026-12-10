@@ -1,0 +1,44 @@
+# L2 实时快照：工作日交易时段刷 600 热门 → quotes 孤儿分支 → jsDelivr
+# cron 为 UTC；美股盘 14:30-21:00Z / 台股盘 1:00-5:30Z 被脚本内开市判断精准管控
+name: quotes-hot
+
+on:
+  schedule:
+    - cron: '17 1-6,13-22 * * 1-5'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: quotes-hot
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 生成 quotes_hot.json（休市市场自动跳过）
+        run: python scripts/make_quotes_hot.py --out /tmp/quotes_hot.json
+
+      - name: 推孤儿分支 quotes + purge jsDelivr
+        run: |
+          if [ ! -s /tmp/quotes_hot.json ]; then
+            echo "零产出，跳过推送"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan quotes
+          git rm -rq .
+          cp /tmp/quotes_hot.json quotes_hot.json
+          git add quotes_hot.json
+          git commit -m "quotes: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --force origin quotes
+          curl -sf "https://purge.jsdelivr.net/gh/winston-liuzh/market-auntie-data@quotes/quotes_hot.json" \
+            || echo "jsDelivr purge 失败（缓存最长 12h 过期，不影响）"
